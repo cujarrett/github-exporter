@@ -207,13 +207,13 @@ func TestSpendFrom(t *testing.T) {
 	}{
 		{
 			name:    "one commit",
-			message: "feat(claude): back up config\n\nToken-Cost: $0.88\nModel: Opus 5.5\nTime-Spent: 11m",
+			message: "feat(claude): back up config\n\nToken-Value: $0.88\nModel: Opus 5.5\nTime-Spent: 11m",
 			want:    spend{kind: "feat", model: "Opus 5.5", usd: 0.88, minutes: 11},
 			ok:      true,
 		},
 		{
 			name:    "squash of two commits sums them",
-			message: "fix: retry search (#12)\n\n* fix: retry\n\nToken-Cost: $1.00\nModel: Sonnet 5.5\nTime-Spent: 1h5m\n\n* test: cover retry\n\nToken-Cost: $0.50\nModel: Opus 5.5\nTime-Spent: 5m",
+			message: "fix: retry search (#12)\n\n* fix: retry\n\nToken-Value: $1.00\nModel: Sonnet 5.5\nTime-Spent: 1h5m\n\n* test: cover retry\n\nToken-Value: $0.50\nModel: Opus 5.5\nTime-Spent: 5m",
 			want:    spend{kind: "fix", model: "Sonnet 5.5", usd: 1.50, minutes: 70},
 			ok:      true,
 		},
@@ -225,7 +225,7 @@ func TestSpendFrom(t *testing.T) {
 		},
 		{
 			name:    "breaking change marker and no scope",
-			message: "feat!: drop v1\n\nToken-Cost: $2",
+			message: "feat!: drop v1\n\nToken-Value: $2",
 			want:    spend{kind: "feat", model: "unknown", usd: 2},
 			ok:      true,
 		},

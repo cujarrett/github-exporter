@@ -174,13 +174,13 @@ var dependencyAlertsVisible = prometheus.NewGaugeVec(
 	[]string{"repo"},
 )
 
-// Token spend comes from the Token-Cost, Model and Time-Spent trailers that
-// Claude Code sessions add to commits. Months are calendar months in the process timezone.
+// token value comes from the Token-Value, Model and Time-Spent trailers that
+// Claude Code sessions add to commits. Token value is the tokens at API list prices, not what a subscription bills. Months are calendar months in the process timezone.
 // Only this month and last are exported, and the archive Prometheus keeps the history.
-var tokenCostUSD = prometheus.NewGaugeVec(
+var tokenValueUSD = prometheus.NewGaugeVec(
 	prometheus.GaugeOpts{
-		Name: "github_exporter_token_cost_usd",
-		Help: "Claude token cost in US dollars from Token-Cost commit trailers on the default branch, by commit type, model and month.",
+		Name: "github_exporter_token_value_usd",
+		Help: "Claude token use priced at API list prices, in US dollars, from Token-Value commit trailers on the default branch, by commit type, model and month. A subscription bills a flat fee instead.",
 	},
 	[]string{"repo", "type", "model", "month"},
 )
@@ -193,10 +193,10 @@ var timeSpentMinutes = prometheus.NewGaugeVec(
 	[]string{"repo", "type", "model", "month"},
 )
 
-var tokenCostCommits = prometheus.NewGaugeVec(
+var tokenValueCommits = prometheus.NewGaugeVec(
 	prometheus.GaugeOpts{
-		Name: "github_exporter_token_cost_commits",
-		Help: "Default-branch commits carrying a Token-Cost trailer, by commit type, model and month.",
+		Name: "github_exporter_token_value_commits",
+		Help: "Default-branch commits carrying a Token-Value trailer, by commit type, model and month.",
 	},
 	[]string{"repo", "type", "model", "month"},
 )
@@ -216,7 +216,7 @@ var pollErrorsTotal = prometheus.NewCounterVec(
 func init() {
 	prometheus.MustRegister(prMerged, prOpened, prOpen, prOpenBlocked, pollErrorsTotal, workflowRuns, workflowLatestFailed, repoAllowAutoMerge, repoDeleteBranchOnMerge, repoRequiredChecks,
 		repoVulnerabilityAlerts, repoSettingsVisible, renovateErrored, renovatePending, dependencyAlertOpen, dependencyAlertsVisible,
-		tokenCostUSD, timeSpentMinutes, tokenCostCommits)
+		tokenValueUSD, timeSpentMinutes, tokenValueCommits)
 }
 
 // author says who opened the PR. Any GitHub App account - Dependabot, Renovate,
@@ -316,7 +316,7 @@ func (p *poller) pollAll() {
 		if settingsDue {
 			p.pollSettings(repo)
 			p.pollDependencyAlerts(repo)
-			p.pollTokenSpend(repo)
+			p.pollTokenValue(repo)
 		}
 	}
 }
@@ -583,7 +583,7 @@ func latestConclusions(runs []workflowRun) map[string]string {
 	return latest
 }
 
-// spend is what one commit's trailers say a Claude Code session cost.
+// spend is what one commit's trailers say a Claude Code session used.
 type spend struct {
 	kind    string
 	model   string
@@ -593,7 +593,7 @@ type spend struct {
 
 // spendFrom reads the trailers token-spend.py writes.
 // Every matching line counts, so a squash merge of several commits sums them.
-// ok is false when no Token-Cost line parses.
+// ok is false when no Token-Value line parses.
 func spendFrom(message string) (s spend, ok bool) {
 	s = spend{kind: commitType(message), model: "unknown"}
 	modelSeen := false
@@ -604,7 +604,7 @@ func spendFrom(message string) (s spend, ok bool) {
 		}
 		value = strings.TrimSpace(value)
 		switch key {
-		case "Token-Cost":
+		case "Token-Value":
 			usd, err := strconv.ParseFloat(strings.TrimPrefix(value, "$"), 64)
 			if err == nil {
 				s.usd += usd
@@ -649,7 +649,7 @@ func commitType(message string) string {
 
 type spendKey struct{ kind, model, month string }
 
-func (p *poller) pollTokenSpend(repo string) {
+func (p *poller) pollTokenValue(repo string) {
 	now := time.Now()
 	thisMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
 	lastMonth := thisMonth.AddDate(0, -1, 0)
@@ -657,7 +657,7 @@ func (p *poller) pollTokenSpend(repo string) {
 	commits, err := p.client.commitsSince(repo, lastMonth)
 	if err != nil {
 		pollErrorsTotal.WithLabelValues(repo).Inc()
-		p.logger.Error("token spend poll failed", "repo", repo, "err", err)
+		p.logger.Error("token value poll failed", "repo", repo, "err", err)
 		return
 	}
 
@@ -678,12 +678,12 @@ func (p *poller) pollTokenSpend(repo string) {
 	}
 
 	// A month that rolls off the window drops out, and the archive keeps it.
-	for _, g := range []*prometheus.GaugeVec{tokenCostUSD, timeSpentMinutes, tokenCostCommits} {
+	for _, g := range []*prometheus.GaugeVec{tokenValueUSD, timeSpentMinutes, tokenValueCommits} {
 		g.DeletePartialMatch(prometheus.Labels{"repo": repo})
 	}
 	for k, t := range totals {
-		tokenCostUSD.WithLabelValues(repo, k.kind, k.model, k.month).Set(t.usd)
+		tokenValueUSD.WithLabelValues(repo, k.kind, k.model, k.month).Set(t.usd)
 		timeSpentMinutes.WithLabelValues(repo, k.kind, k.model, k.month).Set(t.minutes)
-		tokenCostCommits.WithLabelValues(repo, k.kind, k.model, k.month).Set(counts[k])
+		tokenValueCommits.WithLabelValues(repo, k.kind, k.model, k.month).Set(counts[k])
 	}
 }
