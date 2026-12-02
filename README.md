@@ -39,6 +39,8 @@ Polls the GitHub API for pull request activity across every repo the account own
 | `github_exporter_token_value_usd` | gauge | `repo`, `type`, `model`, `month` | Claude token use priced at API list prices, in US dollars, summed from `Token-Value` trailers on default-branch commits. A subscription bills a flat fee instead. `type` is the conventional commit type, such as `feat` or `fix`, or `other`. `month` is `YYYY-MM`. Only this month and last are exported. Read hourly |
 | `github_exporter_time_spent_minutes` | gauge | `repo`, `type`, `model`, `month` | Minutes summed from `Time-Spent` trailers. Same labels as above. Read hourly |
 | `github_exporter_token_value_commits` | gauge | `repo`, `type`, `model`, `month` | Commits carrying a `Token-Value` trailer. Divide the token value by this for the value of one feat or fix. Read hourly |
+| `github_exporter_commit_token_value_usd` | gauge | `repo`, `sha`, `type`, `model`, `title`, `month` | Token value of one commit, so a table can rank changes. `sha` is the short commit ID and `title` its first line. This month and last only. Read hourly |
+| `github_exporter_commit_time_spent_minutes` | gauge | `repo`, `sha`, `type`, `model`, `title`, `month` | Minutes from one commit's `Time-Spent` trailer. Same labels as above. Read hourly |
 
 ## Token value
 

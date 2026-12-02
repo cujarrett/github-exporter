@@ -193,6 +193,24 @@ var timeSpentMinutes = prometheus.NewGaugeVec(
 	[]string{"repo", "type", "model", "month"},
 )
 
+// One series per commit, so a table can rank changes.
+// Not archived: the archive keeps the monthly totals, and commits only matter while recent.
+var commitTokenValueUSD = prometheus.NewGaugeVec(
+	prometheus.GaugeOpts{
+		Name: "github_exporter_commit_token_value_usd",
+		Help: "Token value of one default-branch commit from its Token-Value trailer, priced at API list prices.",
+	},
+	[]string{"repo", "sha", "type", "model", "title", "month"},
+)
+
+var commitTimeSpentMinutes = prometheus.NewGaugeVec(
+	prometheus.GaugeOpts{
+		Name: "github_exporter_commit_time_spent_minutes",
+		Help: "Minutes from one default-branch commit's Time-Spent trailer.",
+	},
+	[]string{"repo", "sha", "type", "model", "title", "month"},
+)
+
 var tokenValueCommits = prometheus.NewGaugeVec(
 	prometheus.GaugeOpts{
 		Name: "github_exporter_token_value_commits",
@@ -216,7 +234,7 @@ var pollErrorsTotal = prometheus.NewCounterVec(
 func init() {
 	prometheus.MustRegister(prMerged, prOpened, prOpen, prOpenBlocked, pollErrorsTotal, workflowRuns, workflowLatestFailed, repoAllowAutoMerge, repoDeleteBranchOnMerge, repoRequiredChecks,
 		repoVulnerabilityAlerts, repoSettingsVisible, renovateErrored, renovatePending, dependencyAlertOpen, dependencyAlertsVisible,
-		tokenValueUSD, timeSpentMinutes, tokenValueCommits)
+		tokenValueUSD, timeSpentMinutes, tokenValueCommits, commitTokenValueUSD, commitTimeSpentMinutes)
 }
 
 // author says who opened the PR. Any GitHub App account - Dependabot, Renovate,
@@ -654,11 +672,16 @@ func (p *poller) pollTokenValue(repo string) {
 	thisMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
 	lastMonth := thisMonth.AddDate(0, -1, 0)
 
+	// A month that rolls off the window drops out, and the archive keeps its totals.
 	commits, err := p.client.commitsSince(repo, lastMonth)
 	if err != nil {
 		pollErrorsTotal.WithLabelValues(repo).Inc()
 		p.logger.Error("token value poll failed", "repo", repo, "err", err)
 		return
+	}
+
+	for _, g := range []*prometheus.GaugeVec{tokenValueUSD, timeSpentMinutes, tokenValueCommits, commitTokenValueUSD, commitTimeSpentMinutes} {
+		g.DeletePartialMatch(prometheus.Labels{"repo": repo})
 	}
 
 	totals := map[spendKey]spend{}
@@ -669,6 +692,13 @@ func (p *poller) pollTokenValue(repo string) {
 			continue
 		}
 		month := c.Commit.Committer.Date.In(now.Location()).Format("2006-01")
+		title, _, _ := strings.Cut(c.Commit.Message, "\n")
+		sha := c.SHA
+		if len(sha) > 7 {
+			sha = sha[:7]
+		}
+		commitTokenValueUSD.WithLabelValues(repo, sha, s.kind, s.model, title, month).Set(s.usd)
+		commitTimeSpentMinutes.WithLabelValues(repo, sha, s.kind, s.model, title, month).Set(s.minutes)
 		k := spendKey{s.kind, s.model, month}
 		t := totals[k]
 		t.usd += s.usd
@@ -677,10 +707,6 @@ func (p *poller) pollTokenValue(repo string) {
 		counts[k]++
 	}
 
-	// A month that rolls off the window drops out, and the archive keeps it.
-	for _, g := range []*prometheus.GaugeVec{tokenValueUSD, timeSpentMinutes, tokenValueCommits} {
-		g.DeletePartialMatch(prometheus.Labels{"repo": repo})
-	}
 	for k, t := range totals {
 		tokenValueUSD.WithLabelValues(repo, k.kind, k.model, k.month).Set(t.usd)
 		timeSpentMinutes.WithLabelValues(repo, k.kind, k.model, k.month).Set(t.minutes)

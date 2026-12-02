@@ -659,6 +659,7 @@ func (c *githubClient) openNow(repo string) ([]prItem, error) {
 }
 
 type commitItem struct {
+	SHA    string `json:"sha"`
 	Commit struct {
 		Message   string `json:"message"`
 		Committer struct {
