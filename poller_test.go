@@ -197,3 +197,60 @@ func TestNextPage(t *testing.T) {
 		})
 	}
 }
+
+func TestSpendFrom(t *testing.T) {
+	cases := []struct {
+		name    string
+		message string
+		want    spend
+		ok      bool
+	}{
+		{
+			name:    "one commit",
+			message: "feat(claude): back up config\n\nToken-Cost: $0.88\nModel: Opus 5.5\nTime-Spent: 11m",
+			want:    spend{kind: "feat", model: "Opus 5.5", usd: 0.88, minutes: 11},
+			ok:      true,
+		},
+		{
+			name:    "squash of two commits sums them",
+			message: "fix: retry search (#12)\n\n* fix: retry\n\nToken-Cost: $1.00\nModel: Sonnet 5.5\nTime-Spent: 1h5m\n\n* test: cover retry\n\nToken-Cost: $0.50\nModel: Opus 5.5\nTime-Spent: 5m",
+			want:    spend{kind: "fix", model: "Sonnet 5.5", usd: 1.50, minutes: 70},
+			ok:      true,
+		},
+		{
+			name:    "no trailer",
+			message: "chore(deps): update golang",
+			want:    spend{kind: "chore", model: "unknown"},
+			ok:      false,
+		},
+		{
+			name:    "breaking change marker and no scope",
+			message: "feat!: drop v1\n\nToken-Cost: $2",
+			want:    spend{kind: "feat", model: "unknown", usd: 2},
+			ok:      true,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, ok := spendFrom(c.message)
+			if ok != c.ok || got != c.want {
+				t.Errorf("spendFrom() = %+v, %v, want %+v, %v", got, ok, c.want, c.ok)
+			}
+		})
+	}
+}
+
+func TestCommitType(t *testing.T) {
+	cases := map[string]string{
+		"feat(api): add route":  "feat",
+		"fix: typo":             "fix",
+		"Merge pull request #4": "other",
+		"WIP: thing":            "other",
+		"docs!: rewrite":        "docs",
+	}
+	for title, want := range cases {
+		if got := commitType(title); got != want {
+			t.Errorf("commitType(%q) = %q, want %q", title, got, want)
+		}
+	}
+}

@@ -657,3 +657,51 @@ func (c *githubClient) openNow(repo string) ([]prItem, error) {
 	q := fmt.Sprintf("repo:%s/%s is:pr is:open", c.org, repo)
 	return c.searchPRs(q)
 }
+
+type commitItem struct {
+	Commit struct {
+		Message   string `json:"message"`
+		Committer struct {
+			Date time.Time `json:"date"`
+		} `json:"committer"`
+	} `json:"commit"`
+}
+
+// commitsSince lists default-branch commits that landed after cutoff.
+// 409: the repo is empty. 403 or 404: the token cannot read its contents. Both return nothing.
+func (c *githubClient) commitsSince(repo string, cutoff time.Time) ([]commitItem, error) {
+	endpoint := fmt.Sprintf("https://api.github.com/repos/%s/%s/commits?since=%s&per_page=100",
+		c.org, repo, url.QueryEscape(cutoff.UTC().Format(time.RFC3339)))
+	var commits []commitItem
+	for endpoint != "" {
+		req, err := http.NewRequest(http.MethodGet, endpoint, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("Authorization", "Bearer "+c.token)
+
+		resp, err := c.httpClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+		case http.StatusConflict, http.StatusForbidden, http.StatusNotFound:
+			resp.Body.Close() //nolint:errcheck
+			return nil, nil
+		default:
+			resp.Body.Close() //nolint:errcheck
+			return nil, fmt.Errorf("github returned %d for %s", resp.StatusCode, endpoint)
+		}
+		var batch []commitItem
+		err = json.NewDecoder(resp.Body).Decode(&batch)
+		resp.Body.Close() //nolint:errcheck
+		if err != nil {
+			return nil, err
+		}
+		commits = append(commits, batch...)
+		endpoint = nextPage(resp.Header.Get("Link"))
+	}
+	return commits, nil
+}

@@ -36,6 +36,21 @@ Polls the GitHub API for pull request activity across every repo the account own
 | `github_exporter_dependency_alert` | gauge | `repo`, `id`, `package`, `ecosystem`, `severity`, `scope`, `relationship`, `installed_version`, `fixed_version` | `1` for each open Dependabot alert. GitHub builds these from the lockfile, so child packages are included. `id` is the CVE, or the GHSA when no CVE exists yet. `severity` is `Critical`, `High`, `Medium` or `Low`. `scope` is `runtime` or `development`. `relationship` is `direct` or `transitive`. `fixed_version` is empty when no fix is out. Read hourly |
 | `github_exporter_dependency_alerts_visible` | gauge | `repo` | `1` when the token can read the repo's Dependabot alerts. Zero means alerts are off for the repo or the token lacks the permission, so an empty list there is unknown. Read hourly |
 | `github_exporter_poll_errors_total` | counter | `repo` | Failed GitHub polls. Alert on this - a dead token otherwise looks like a quiet week |
+| `github_exporter_token_cost_usd` | gauge | `repo`, `type`, `model`, `month` | Claude token cost in US dollars, summed from `Token-Cost` trailers on default-branch commits. `type` is the conventional commit type, such as `feat` or `fix`, or `other`. `month` is `YYYY-MM`. Only this month and last are exported. Read hourly |
+| `github_exporter_time_spent_minutes` | gauge | `repo`, `type`, `model`, `month` | Minutes summed from `Time-Spent` trailers. Same labels as above. Read hourly |
+| `github_exporter_token_cost_commits` | gauge | `repo`, `type`, `model`, `month` | Commits carrying a `Token-Cost` trailer. Divide the cost by this for cost per feat or fix. Read hourly |
+
+## Token spend
+
+Claude Code sessions add three trailers to each commit they hand over:
+
+```
+Token-Cost: $0.88
+Model: Opus 5.5
+Time-Spent: 11m
+```
+
+The exporter sums every matching line in a commit, so a squash merge of several commits adds up. A PR or branch total is the sum of its commits.
 
 ## Environment variables
 
@@ -59,6 +74,7 @@ The token is a fine-grained PAT with read-only access to all repositories, so th
 - `Actions`: read
 - `Administration`: read, for the repo settings gauges
 - `Dependabot alerts`: read, for the dependency alert gauges
+- `Contents`: read, for the token spend gauges on private repos. Public repos need nothing extra
 
 To rotate the cluster's copy, regenerate the PAT, then run this. It prompts for the value.
 
