@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -27,6 +28,18 @@ func TestPendingUpdates(t *testing.T) {
 	want := []string{"update helm release loki to v7.5.0", "update redis docker tag to v8"}
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Errorf("pendingUpdates() = %q, want %q", got, want)
+	}
+}
+
+func TestBaseImagePins(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	body := "<details><summary>Dockerfile (2)</summary>\n\n" +
+		" - `node 26-alpine@sha256:" + strings.Repeat("b", 64) + "`\n" +
+		" - `ghcr.io/cujarrett/base-nginx 1.31-alpine@" + digest + "`\n"
+	got := baseImagePins(body)
+	want := []basePin{{image: "base-nginx", tag: "1.31-alpine", digest: digest}}
+	if len(got) != 1 || got[0] != want[0] {
+		t.Errorf("baseImagePins() = %v, want %v", got, want)
 	}
 }
 

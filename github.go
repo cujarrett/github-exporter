@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -464,6 +465,58 @@ func pendingUpdates(body string) []string {
 		updates = append(updates, strings.TrimSpace(title))
 	}
 	return updates
+}
+
+// basePin is a platform base image as a repo pins it: image name, tag and digest.
+type basePin struct{ image, tag, digest string }
+
+// Renovate lists each pin under Detected Dependencies as
+// `ghcr.io/cujarrett/base-nginx 1.31-alpine@sha256:...`.
+var basePinPattern = regexp.MustCompile("ghcr\\.io/cujarrett/(base-[a-z0-9-]+) ([^@\\s`]+)@(sha256:[0-9a-f]{64})")
+
+// baseImagePins reads base image pins from the dashboard.
+// A stalled Renovate leaves the old pin listed, which still reads as drift.
+func baseImagePins(body string) []basePin {
+	var pins []basePin
+	for _, m := range basePinPattern.FindAllStringSubmatch(body, -1) {
+		pins = append(pins, basePin{image: m[1], tag: m[2], digest: m[3]})
+	}
+	return pins
+}
+
+// liveDigest returns the digest a GHCR tag serves today.
+// The base images are public, so an anonymous pull token is enough.
+func (c *githubClient) liveDigest(image, tag string) (string, error) {
+	var auth struct {
+		Token string `json:"token"`
+	}
+	tokenURL := fmt.Sprintf("https://ghcr.io/token?scope=repository:%s/%s:pull", c.org, image)
+	resp, err := c.httpClient.Get(tokenURL)
+	if err != nil {
+		return "", err
+	}
+	err = json.NewDecoder(resp.Body).Decode(&auth)
+	resp.Body.Close() //nolint:errcheck
+	if err != nil {
+		return "", err
+	}
+
+	req, err := http.NewRequest(http.MethodHead, fmt.Sprintf("https://ghcr.io/v2/%s/%s/manifests/%s", c.org, image, tag), nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+auth.Token)
+	req.Header.Set("Accept", "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json")
+	resp, err = c.httpClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	resp.Body.Close() //nolint:errcheck
+	digest := resp.Header.Get("Docker-Content-Digest")
+	if resp.StatusCode != http.StatusOK || digest == "" {
+		return "", fmt.Errorf("ghcr returned %d for %s:%s", resp.StatusCode, image, tag)
+	}
+	return digest, nil
 }
 
 // requiredChecks counts the status checks branch protection requires.

@@ -155,6 +155,16 @@ var renovatePending = prometheus.NewGaugeVec(
 	[]string{"repo", "update"},
 )
 
+// A repo still on an old base image digest has not taken the latest OS fixes.
+// It catches a Renovate that stopped visiting the repo, which sends no other signal.
+var baseImageDrift = prometheus.NewGaugeVec(
+	prometheus.GaugeOpts{
+		Name: "github_exporter_base_image_drift",
+		Help: "1 when the repo pins a platform base image digest that its tag no longer serves.",
+	},
+	[]string{"repo", "image", "tag"},
+)
+
 // One series per open Dependabot alert, so a dashboard can list them.
 // relationship: direct or transitive. Transitive is a child package.
 var dependencyAlertOpen = prometheus.NewGaugeVec(
@@ -233,7 +243,7 @@ var pollErrorsTotal = prometheus.NewCounterVec(
 
 func init() {
 	prometheus.MustRegister(prMerged, prOpened, prOpen, prOpenBlocked, pollErrorsTotal, workflowRuns, workflowLatestFailed, repoAllowAutoMerge, repoDeleteBranchOnMerge, repoRequiredChecks,
-		repoVulnerabilityAlerts, repoSettingsVisible, renovateErrored, renovatePending, dependencyAlertOpen, dependencyAlertsVisible,
+		repoVulnerabilityAlerts, repoSettingsVisible, renovateErrored, renovatePending, baseImageDrift, dependencyAlertOpen, dependencyAlertsVisible,
 		tokenValueUSD, timeSpentMinutes, tokenValueCommits, commitTokenValueUSD, commitTimeSpentMinutes)
 }
 
@@ -295,6 +305,9 @@ type poller struct {
 	repos      []string
 	logger     *slog.Logger
 	settingsAt time.Time
+
+	// Live base image digests, keyed image:tag. Cleared each settings poll.
+	liveDigests map[string]string
 }
 
 func newPoller(client *githubClient, repos []string, logger *slog.Logger) *poller {
@@ -328,6 +341,7 @@ func (p *poller) pollAll() {
 	settingsDue := time.Since(p.settingsAt) >= settingsInterval
 	if settingsDue {
 		p.settingsAt = time.Now()
+		p.liveDigests = map[string]string{}
 	}
 	for _, repo := range repos {
 		p.pollRepo(repo)
@@ -371,6 +385,7 @@ func (p *poller) pollSettings(repo string) {
 		for _, update := range pendingUpdates(*dashboard) {
 			renovatePending.WithLabelValues(repo, update).Set(1)
 		}
+		p.setBaseImageDrift(repo, baseImagePins(*dashboard))
 	}
 	if s.allowAutoMerge != nil {
 		v := 0.0
@@ -388,6 +403,35 @@ func (p *poller) pollSettings(repo string) {
 	}
 	if s.requiredChecks != nil {
 		repoRequiredChecks.WithLabelValues(repo).Set(float64(*s.requiredChecks))
+	}
+}
+
+func (p *poller) setBaseImageDrift(repo string, pins []basePin) {
+	baseImageDrift.DeletePartialMatch(prometheus.Labels{"repo": repo})
+	drift := map[[2]string]float64{}
+	for _, pin := range pins {
+		key := pin.image + ":" + pin.tag
+		live, ok := p.liveDigests[key]
+		if !ok {
+			var err error
+			live, err = p.client.liveDigest(pin.image, pin.tag)
+			if err != nil {
+				pollErrorsTotal.WithLabelValues(repo).Inc()
+				p.logger.Error("base image digest lookup failed", "repo", repo, "image", key, "err", err)
+				continue
+			}
+			p.liveDigests[key] = live
+		}
+		// A repo can pin the same image in several files. Any stale pin counts.
+		k := [2]string{pin.image, pin.tag}
+		if pin.digest != live {
+			drift[k] = 1
+		} else if _, seen := drift[k]; !seen {
+			drift[k] = 0
+		}
+	}
+	for k, v := range drift {
+		baseImageDrift.WithLabelValues(repo, k[0], k[1]).Set(v)
 	}
 }
 
