@@ -709,6 +709,35 @@ func commitType(message string) string {
 	return prefix
 }
 
+// spendFixes corrects commits whose trailers are wrong, by full SHA.
+// Merged history stays as it is, so the exporter fixes the numbers instead.
+//   - dropValue: the trailers copy another repo's commit from the same session.
+//   - otherwise: Time-Spent counted idle hours, from before token-value.py skipped them.
+var spendFixes = map[string]struct{ dropValue bool }{
+	"0fc9aa35ec2c0a0dc436d853a7682cd5b5676c91": {dropValue: true}, // homelab, copy of github-exporter 542e4eb
+	"932739fb92429126fa55d4a5a65604000cefe02b": {dropValue: true}, // homelab, copy of homelab a0adb38
+	"072762360bfdc6b1ccfd08ef180e1f9dc07a763a": {dropValue: true}, // homelab-workspaces, copy of homelab f8db1f6
+	"0aeac18ff0476069255d3fc3d361b699bf5c87a4": {dropValue: true}, // launchpad-api, copy of launchpad b9e6387
+	"32cb1638e861a6a44c2b14730c3a5221dadee254": {dropValue: true}, // platform-connections-demo, copy of homelab d3acebd
+	"5643df5b5736682e72ea3297edd98247b824dd7a": {},                // homelab, 20h20m
+	"cdf51c2d6f2a853ae773ea5b57682fd24a699e44": {},                // homelab, 14h39m
+	"6d2ca4ae957ef77cef7c77172343fb496cde5b14": {},                // homelab, 1h48m
+	"ce77ecda7971e2fb1cc7e5db3d7d01020a66b62f": {},                // homelab, 1h35m for $0.11
+}
+
+// fixSpend zeroes the parts of s that spendFixes says are wrong.
+func fixSpend(sha string, s spend) spend {
+	fix, found := spendFixes[sha]
+	if !found {
+		return s
+	}
+	s.minutes = 0
+	if fix.dropValue {
+		s.usd = 0
+	}
+	return s
+}
+
 type spendKey struct{ kind, model, month string }
 
 func (p *poller) pollTokenValue(repo string) {
@@ -735,6 +764,7 @@ func (p *poller) pollTokenValue(repo string) {
 		if !ok {
 			continue
 		}
+		s = fixSpend(c.SHA, s)
 		month := c.Commit.Committer.Date.In(now.Location()).Format("2006-01")
 		title, _, _ := strings.Cut(c.Commit.Message, "\n")
 		sha := c.SHA
