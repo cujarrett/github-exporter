@@ -307,7 +307,7 @@ type poller struct {
 	settingsAt time.Time
 
 	// Live base image digests, keyed image:tag. Cleared each settings poll.
-	liveDigests map[string]string
+	liveDigests map[string][]string
 }
 
 func newPoller(client *githubClient, repos []string, logger *slog.Logger) *poller {
@@ -341,7 +341,7 @@ func (p *poller) pollAll() {
 	settingsDue := time.Since(p.settingsAt) >= settingsInterval
 	if settingsDue {
 		p.settingsAt = time.Now()
-		p.liveDigests = map[string]string{}
+		p.liveDigests = map[string][]string{}
 	}
 	for _, repo := range repos {
 		p.pollRepo(repo)
@@ -414,7 +414,7 @@ func (p *poller) setBaseImageDrift(repo string, pins []basePin) {
 		live, ok := p.liveDigests[key]
 		if !ok {
 			var err error
-			live, err = p.client.liveDigest(pin.image, pin.tag)
+			live, err = p.client.liveDigests(pin.image, pin.tag)
 			if err != nil {
 				pollErrorsTotal.WithLabelValues(repo).Inc()
 				p.logger.Error("base image digest lookup failed", "repo", repo, "image", key, "err", err)
@@ -424,7 +424,7 @@ func (p *poller) setBaseImageDrift(repo string, pins []basePin) {
 		}
 		// A repo can pin the same image in several files. Any stale pin counts.
 		k := [2]string{pin.image, pin.tag}
-		if pin.digest != live {
+		if !slices.Contains(live, pin.digest) {
 			drift[k] = 1
 		} else if _, seen := drift[k]; !seen {
 			drift[k] = 0

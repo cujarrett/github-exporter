@@ -39,7 +39,6 @@ type githubClient struct {
 	factsMu sync.RWMutex
 	facts   map[string]mergeFacts
 
-
 	searchMu   sync.Mutex
 	lastSearch time.Time
 }
@@ -484,39 +483,52 @@ func baseImagePins(body string) []basePin {
 	return pins
 }
 
-// liveDigest returns the digest a GHCR tag serves today.
+// liveDigests returns every digest a GHCR tag serves today: the index and each platform manifest in it.
+// Renovate keeps a platform pin on that platform's manifest, so a pin of either is current.
 // The base images are public, so an anonymous pull token is enough.
-func (c *githubClient) liveDigest(image, tag string) (string, error) {
+func (c *githubClient) liveDigests(image, tag string) ([]string, error) {
 	var auth struct {
 		Token string `json:"token"`
 	}
 	tokenURL := fmt.Sprintf("https://ghcr.io/token?scope=repository:%s/%s:pull", c.org, image)
 	resp, err := c.httpClient.Get(tokenURL)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	err = json.NewDecoder(resp.Body).Decode(&auth)
 	resp.Body.Close() //nolint:errcheck
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
-	req, err := http.NewRequest(http.MethodHead, fmt.Sprintf("https://ghcr.io/v2/%s/%s/manifests/%s", c.org, image, tag), nil)
+	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("https://ghcr.io/v2/%s/%s/manifests/%s", c.org, image, tag), nil)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+auth.Token)
 	req.Header.Set("Accept", "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json")
 	resp, err = c.httpClient.Do(req)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	resp.Body.Close() //nolint:errcheck
+	defer resp.Body.Close() //nolint:errcheck
 	digest := resp.Header.Get("Docker-Content-Digest")
 	if resp.StatusCode != http.StatusOK || digest == "" {
-		return "", fmt.Errorf("ghcr returned %d for %s:%s", resp.StatusCode, image, tag)
+		return nil, fmt.Errorf("ghcr returned %d for %s:%s", resp.StatusCode, image, tag)
 	}
-	return digest, nil
+	var index struct {
+		Manifests []struct {
+			Digest string `json:"digest"`
+		} `json:"manifests"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&index); err != nil {
+		return nil, err
+	}
+	digests := []string{digest}
+	for _, m := range index.Manifests {
+		digests = append(digests, m.Digest)
+	}
+	return digests, nil
 }
 
 // requiredChecks counts the status checks branch protection requires.
