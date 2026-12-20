@@ -91,6 +91,8 @@ The automerge post on blog.mattjarrett.dev shows a live count of Renovate PRs me
 
 `stats.json` also carries `days`, merges per America/Chicago day split into automatic and by hand, starting 30 days before go-live. Those earlier days include Dependabot PRs, since Dependabot opened most dependency PRs then. The homelab section on mattjarrett.dev charts them through [homelab-stats](https://github.com/cujarrett/homelab-stats).
 
+`merges` has one row per PR over the same span: when it merged, how many seconds it was open, and `1` when it merged on its own. The automerge post plots every row.
+
 It runs outside the cluster, so nothing in the cluster faces readers. Reading PRs uses the workflow's own token, because every repo with Renovate PRs is public. Writing the gist needs a token of its own.
 
 ### Setting it up

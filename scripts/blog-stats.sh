@@ -12,7 +12,7 @@ since=2026-09-06T05:00:00Z
 query='query($q: String!, $endCursor: String) {
   search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
     pageInfo { hasNextPage endCursor }
-    nodes { ... on PullRequest { mergedAt autoMergeRequest { enabledAt } mergedBy { __typename } } }
+    nodes { ... on PullRequest { createdAt mergedAt autoMergeRequest { enabledAt } mergedBy { __typename } } }
   }
 }'
 
@@ -24,7 +24,7 @@ windows=$(jq -rn --arg since "$since" '
 
 search() {
   gh api graphql --paginate -f query="$query" -f q="$1" \
-    --jq '.data.search.nodes[] | {merged_at: .mergedAt, renovate: (.autoMergeRequest != null or .mergedBy.__typename == "Bot")}'
+    --jq '.data.search.nodes[] | {created_at: .createdAt, merged_at: .mergedAt, renovate: (.autoMergeRequest != null or .mergedBy.__typename == "Bot")}'
 }
 
 prs=$(for window in $windows; do
@@ -49,12 +49,16 @@ days=$(TZ=America/Chicago jq -c --arg from "${before%%..*}" --argjson earlier "$
   | map({date: ., auto: ($counts[.].auto // 0), hand: ($counts[.].hand // 0)})
 ' <<<"$prs")
 
-stats=$(jq -c --argjson days "$days" '{
+# One row per PR, oldest first: when it merged, seconds from opened to merged, and 1 for automatic.
+# Rows are bare numbers because there is one for every PR and the post downloads them all.
+stats=$(jq -c --argjson days "$days" --argjson earlier "$earlier" '{
   since: "2026-09-06",
   renovate: [.[] | select(.renovate)] | length,
   me: [.[] | select(.renovate | not)] | length,
   updated: ([.[].merged_at] | max),
-  days: $days
+  days: $days,
+  merges: ($earlier + . | map((.merged_at | fromdateiso8601) as $merged
+    | [$merged, $merged - (.created_at | fromdateiso8601), (if .renovate then 1 else 0 end)]) | sort)
 }' <<<"$prs")
 
 # Each write adds a revision, and the post downloads the gist's revision list.
