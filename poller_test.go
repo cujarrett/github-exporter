@@ -231,6 +231,18 @@ func TestSpendFrom(t *testing.T) {
 			ok:      true,
 		},
 		{
+			name:    "untyped squash takes the type with the most value",
+			message: "Big move (#271)\n\n* fix: a\n\nToken-Value: $1.00\n\n* feat: b\n\nToken-Value: $2.00\n\n* grafana: c\n\nToken-Value: $5.00",
+			want:    spend{kind: "feat", model: "unknown", usd: 8},
+			ok:      true,
+		},
+		{
+			name:    "untyped commit counts as chore",
+			message: "Move the blog\n\nToken-Value: $1",
+			want:    spend{kind: "chore", model: "unknown", usd: 1},
+			ok:      true,
+		},
+		{
 			name:    "no trailer",
 			message: "chore(deps): update golang",
 			want:    spend{kind: "chore", model: "unknown"},
@@ -257,8 +269,9 @@ func TestCommitType(t *testing.T) {
 	cases := map[string]string{
 		"feat(api): add route":  "feat",
 		"fix: typo":             "fix",
-		"Merge pull request #4": "other",
-		"WIP: thing":            "other",
+		"Merge pull request #4": "",
+		"WIP: thing":            "",
+		"grafana: colors":       "",
 		"docs!: rewrite":        "docs",
 	}
 	for title, want := range cases {

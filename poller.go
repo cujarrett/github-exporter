@@ -659,8 +659,16 @@ type spend struct {
 func spendFrom(message string) (s spend, ok bool) {
 	s = spend{kind: commitType(message), model: "unknown"}
 	modelSeen := false
+	// A squash body lists each commit as "* type: title" above its own trailers.
+	bulletKind := ""
+	usdByKind := map[string]float64{}
 	for _, line := range strings.Split(message, "\n") {
-		key, value, found := strings.Cut(strings.TrimSpace(line), ":")
+		line = strings.TrimSpace(line)
+		if bullet, isBullet := strings.CutPrefix(line, "* "); isBullet {
+			bulletKind = commitType(bullet)
+			continue
+		}
+		key, value, found := strings.Cut(line, ":")
 		if !found {
 			continue
 		}
@@ -670,6 +678,7 @@ func spendFrom(message string) (s spend, ok bool) {
 			usd, err := strconv.ParseFloat(strings.TrimPrefix(value, "$"), 64)
 			if err == nil {
 				s.usd += usd
+				usdByKind[bulletKind] += usd
 				ok = true
 			}
 		case "Time-Spent":
@@ -685,28 +694,44 @@ func spendFrom(message string) (s spend, ok bool) {
 			}
 		}
 	}
+	if s.kind == "" {
+		s.kind = topKind(usdByKind)
+	}
 	return s, ok
 }
 
+// commitTypes are the only buckets the dashboard shows.
+var commitTypes = map[string]bool{
+	"feat": true, "fix": true, "docs": true, "perf": true, "refactor": true, "test": true,
+	"chore": true, "ci": true, "build": true, "style": true, "revert": true,
+}
+
 // commitType reads the conventional commit type from the first line, such as "feat" or "fix".
-// A title without one is "other".
+// It returns "" when the title has none.
 func commitType(message string) string {
 	title, _, _ := strings.Cut(message, "\n")
 	prefix, _, found := strings.Cut(title, ":")
 	if !found {
-		return "other"
+		return ""
 	}
 	prefix, _, _ = strings.Cut(prefix, "(")
 	prefix = strings.TrimSuffix(prefix, "!")
-	if prefix == "" {
-		return "other"
-	}
-	for _, r := range prefix {
-		if r < 'a' || r > 'z' {
-			return "other"
-		}
+	if !commitTypes[prefix] {
+		return ""
 	}
 	return prefix
+}
+
+// topKind is the type holding the most value in a squash.
+// Untyped work with nothing to go on counts as chore.
+func topKind(usdByKind map[string]float64) string {
+	kind, best := "chore", 0.0
+	for k, usd := range usdByKind {
+		if k != "" && (usd > best || usd == best && k < kind) {
+			kind, best = k, usd
+		}
+	}
+	return kind
 }
 
 // spendFixes corrects commits whose trailers are wrong, by full SHA.
