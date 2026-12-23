@@ -13,8 +13,7 @@ import (
 	"time"
 )
 
-// GitHub's search API caps a page at 100 and the poller does not paginate,
-// so this doubles as the point where counts start silently truncating.
+// The most items GitHub's search API returns in one page.
 const searchPageSize = 100
 
 // GitHub's Search API has its own, much tighter limit than the core API - 30
@@ -637,12 +636,27 @@ func (c *githubClient) throttleSearch() {
 	c.lastSearch = time.Now()
 }
 
-// searchPRs runs a GitHub search/issues query and returns the matching items.
+// searchPRs runs a GitHub search/issues query and returns every matching item.
 // mergedSince, openedSince and openNow all share this - only the query string
-// differs between them.
+// differs between them. GitHub serves at most 1000 results, which is 10 pages.
 func (c *githubClient) searchPRs(q string) ([]prItem, error) {
-	endpoint := fmt.Sprintf("https://api.github.com/search/issues?q=%s&sort=created&order=asc&per_page=%d",
-		url.QueryEscape(q), searchPageSize)
+	var items []prItem
+	for page := 1; page <= 10; page++ {
+		batch, err := c.searchPage(q, page)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, batch...)
+		if len(batch) < searchPageSize {
+			break
+		}
+	}
+	return items, nil
+}
+
+func (c *githubClient) searchPage(q string, page int) ([]prItem, error) {
+	endpoint := fmt.Sprintf("https://api.github.com/search/issues?q=%s&sort=created&order=asc&per_page=%d&page=%d",
+		url.QueryEscape(q), searchPageSize, page)
 
 	var lastStatus int
 	for attempt := range searchAttempts {

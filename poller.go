@@ -29,8 +29,8 @@ var conclusions = []string{"success", "failure", "cancelled", "skipped"}
 
 // The windows the dashboard graphs. Each poll fetches once out to the widest
 // and buckets locally, so it's one search call per repo, not one per window.
-// Nothing wider than 30d belongs here: search caps a page at 100 items, and the
-// widest window also sets how many per-PR lookups every poll costs.
+// Nothing wider than 30d belongs here: the widest window sets how many per-PR
+// lookups the first poll after a restart costs.
 var windows = []time.Duration{24 * time.Hour, 7 * 24 * time.Hour, 30 * 24 * time.Hour}
 
 var prMerged = prometheus.NewGaugeVec(
@@ -475,9 +475,6 @@ func (p *poller) pollMerged(repo string, now time.Time, widest time.Duration) {
 		p.logger.Error("poll failed", "repo", repo, "err", err)
 		return
 	}
-	if len(items) == searchPageSize {
-		p.logger.Warn("hit search page limit, merged counts may be low", "repo", repo, "limit", searchPageSize)
-	}
 
 	// Every window is a subset of the widest one, so one search feeds all of them.
 	cutoffs := mergedCutoffs(now)
@@ -534,9 +531,6 @@ func (p *poller) pollOpened(repo string, now time.Time, widest time.Duration) {
 		p.logger.Error("opened poll failed", "repo", repo, "err", err)
 		return
 	}
-	if len(items) == searchPageSize {
-		p.logger.Warn("hit search page limit, opened counts may be low", "repo", repo, "limit", searchPageSize)
-	}
 
 	counts := make(map[time.Duration]map[string]float64, len(windows))
 	for _, w := range windows {
@@ -565,9 +559,6 @@ func (p *poller) pollOpenNow(repo string) {
 		pollErrorsTotal.WithLabelValues(repo).Inc()
 		p.logger.Error("open poll failed", "repo", repo, "err", err)
 		return
-	}
-	if len(items) == searchPageSize {
-		p.logger.Warn("hit search page limit, open count may be low", "repo", repo, "limit", searchPageSize)
 	}
 
 	type authorScopeKey struct{ author, scope string }
