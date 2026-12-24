@@ -27,6 +27,8 @@ Polls the GitHub API for pull request activity across every repo the account own
 | `github_exporter_pr_open` | gauge | `repo`, `author`, `scope` | PRs open right now - a snapshot, not a window. Same `scope` values as above |
 | `github_exporter_workflow_runs` | gauge | `repo`, `conclusion` | Workflow runs on the default branch in the last 30 days. `conclusion` is `success`, `failure`, `cancelled` or `skipped`. Runs still in flight carry no conclusion and are not counted |
 | `github_exporter_workflow_latest_failed` | gauge | `repo`, `workflow` | `1` when the newest finished run of that workflow on the default branch failed, otherwise `0`. Only workflows on the first page of 100 runs in the last 30 days appear |
+| `github_exporter_push_run_state` | gauge | `repo`, `workflow`, `sha` | State of each workflow's newest run from a push to main. `0` waiting, `1` running, `2` passed, `3` failed, `4` stopped. `sha` is the short commit ID. Read every minute |
+| `github_exporter_push_run_created_timestamp_seconds` | gauge | `repo`, `workflow`, `sha` | When that run was created, in Unix seconds. Read every minute |
 | `github_exporter_repo_allow_auto_merge` | gauge | `repo` | 1 when the repo's "Allow auto-merge" setting is on. Off means Renovate's armed merges never fire and it merges on its own next visit instead, hours later. Read hourly |
 | `github_exporter_repo_delete_branch_on_merge` | gauge | `repo` | 1 when the repo's "Automatically delete head branches" setting is on. Off leaves every merged PR's branch behind. Read hourly |
 | `github_exporter_repo_required_checks` | gauge | `repo` | Status checks the default branch requires before a merge. Zero means auto-merge has nothing to wait on. Read hourly |

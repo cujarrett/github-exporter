@@ -624,6 +624,26 @@ func (c *githubClient) workflowRunsSince(repo string, cutoff time.Time) ([]workf
 	return out, nil
 }
 
+type pushRun struct {
+	Name       string    `json:"name"`
+	SHA        string    `json:"head_sha"`
+	Status     string    `json:"status"`
+	Conclusion string    `json:"conclusion"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+// recentPushRuns returns the newest runs that a push to main started, including unfinished ones.
+func (c *githubClient) recentPushRuns(repo string) ([]pushRun, error) {
+	var result struct {
+		Runs []pushRun `json:"workflow_runs"`
+	}
+	endpoint := fmt.Sprintf("https://api.github.com/repos/%s/%s/actions/runs?branch=main&event=push&per_page=20", c.org, repo)
+	if err := c.getJSON(endpoint, &result); err != nil {
+		return nil, err
+	}
+	return result.Runs, nil
+}
+
 // throttleSearch blocks until minSearchInterval has passed since the last
 // search call, serializing every caller so the whole poll - not just one
 // goroutine - stays under GitHub's per-minute Search API limit.

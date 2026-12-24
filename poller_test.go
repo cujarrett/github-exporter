@@ -166,6 +166,36 @@ func TestLatestConclusions(t *testing.T) {
 	}
 }
 
+func TestNewestPerWorkflow(t *testing.T) {
+	got := newestPerWorkflow([]pushRun{
+		{Name: "api", SHA: "new"},
+		{Name: "spa", SHA: "old"},
+		{Name: "api", SHA: "old"},
+	})
+	if len(got) != 2 || got[0].SHA != "new" || got[1].Name != "spa" {
+		t.Errorf("newestPerWorkflow() = %v, want api=new spa=old", got)
+	}
+}
+
+func TestRunState(t *testing.T) {
+	cases := []struct {
+		status, conclusion string
+		want               float64
+	}{
+		{"queued", "", 0},
+		{"in_progress", "", 1},
+		{"completed", "success", 2},
+		{"completed", "failure", 3},
+		{"completed", "timed_out", 3},
+		{"completed", "cancelled", 4},
+	}
+	for _, c := range cases {
+		if got := runState(pushRun{Status: c.status, Conclusion: c.conclusion}); got != c.want {
+			t.Errorf("runState(%s, %s) = %v, want %v", c.status, c.conclusion, got, c.want)
+		}
+	}
+}
+
 func TestAlertFrom(t *testing.T) {
 	body := `{
 		"dependency": {"package": {"ecosystem": "npm", "name": "minimatch"}, "scope": "development", "relationship": "transitive", "version_requirement": "9.0.9"},

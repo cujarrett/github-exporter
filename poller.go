@@ -78,6 +78,23 @@ var workflowLatestFailed = prometheus.NewGaugeVec(
 	[]string{"repo", "workflow"},
 )
 
+// Each workflow's newest push to main, so a dashboard can follow one from CI to running pods.
+var pushRunState = prometheus.NewGaugeVec(
+	prometheus.GaugeOpts{
+		Name: "github_exporter_push_run_state",
+		Help: "State of each workflow's newest run from a push to main: 0 waiting, 1 running, 2 passed, 3 failed, 4 stopped.",
+	},
+	[]string{"repo", "workflow", "sha"},
+)
+
+var pushRunCreated = prometheus.NewGaugeVec(
+	prometheus.GaugeOpts{
+		Name: "github_exporter_push_run_created_timestamp_seconds",
+		Help: "When each workflow's newest run from a push to main was created, in Unix seconds.",
+	},
+	[]string{"repo", "workflow", "sha"},
+)
+
 // A failed poll and a quiet week both leave prMerged flat, so an expired token
 // is invisible without this.
 var prOpenBlocked = prometheus.NewGaugeVec(
@@ -242,7 +259,7 @@ var pollErrorsTotal = prometheus.NewCounterVec(
 )
 
 func init() {
-	prometheus.MustRegister(prMerged, prOpened, prOpen, prOpenBlocked, pollErrorsTotal, workflowRuns, workflowLatestFailed, repoAllowAutoMerge, repoDeleteBranchOnMerge, repoRequiredChecks,
+	prometheus.MustRegister(prMerged, prOpened, prOpen, prOpenBlocked, pollErrorsTotal, workflowRuns, workflowLatestFailed, pushRunState, pushRunCreated, repoAllowAutoMerge, repoDeleteBranchOnMerge, repoRequiredChecks,
 		repoVulnerabilityAlerts, repoSettingsVisible, renovateErrored, renovatePending, baseImageDrift, dependencyAlertOpen, dependencyAlertsVisible,
 		tokenValueUSD, timeSpentMinutes, tokenValueCommits, commitTokenValueUSD, commitTimeSpentMinutes)
 }
@@ -328,15 +345,94 @@ func (p *poller) run(ctx context.Context, interval time.Duration) {
 	}
 }
 
-func (p *poller) pollAll() {
-	repos := p.repos
-	if len(repos) == 0 {
-		discovered, err := p.client.listRepos()
-		if err != nil {
-			p.logger.Error("repo discovery failed, skipping this poll", "err", err)
+// A CI run takes two or three minutes, so a one-minute poll sees it running.
+// One call per repo per minute fits GitHub's 5,000 an hour.
+const pushInterval = time.Minute
+
+// runPushes has its own loop because one full poll takes minutes.
+func (p *poller) runPushes(ctx context.Context) {
+	p.pollPushes()
+	ticker := time.NewTicker(pushInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
 			return
+		case <-ticker.C:
+			p.pollPushes()
 		}
-		repos = discovered
+	}
+}
+
+func (p *poller) pollPushes() {
+	repos, err := p.repoNames()
+	if err != nil {
+		p.logger.Error("repo discovery failed, skipping this push poll", "err", err)
+		return
+	}
+	for _, repo := range repos {
+		runs, err := p.client.recentPushRuns(repo)
+		if err != nil {
+			pollErrorsTotal.WithLabelValues(repo).Inc()
+			p.logger.Error("push run poll failed", "repo", repo, "err", err)
+			continue
+		}
+		// The commit is a label, so the previous push's series must go.
+		pushRunState.DeletePartialMatch(prometheus.Labels{"repo": repo})
+		pushRunCreated.DeletePartialMatch(prometheus.Labels{"repo": repo})
+		for _, r := range newestPerWorkflow(runs) {
+			sha := r.SHA[:min(7, len(r.SHA))]
+			pushRunState.WithLabelValues(repo, r.Name, sha).Set(runState(r))
+			pushRunCreated.WithLabelValues(repo, r.Name, sha).Set(float64(r.CreatedAt.Unix()))
+		}
+	}
+}
+
+// newestPerWorkflow relies on GitHub listing runs newest first.
+func newestPerWorkflow(runs []pushRun) []pushRun {
+	var newest []pushRun
+	seen := map[string]bool{}
+	for _, r := range runs {
+		if !seen[r.Name] {
+			seen[r.Name] = true
+			newest = append(newest, r)
+		}
+	}
+	return newest
+}
+
+// runState returns the number that github_exporter_push_run_state documents.
+func runState(r pushRun) float64 {
+	switch r.Status {
+	case "completed":
+	case "in_progress":
+		return 1
+	default:
+		return 0
+	}
+	switch r.Conclusion {
+	case "success":
+		return 2
+	case "failure", "timed_out", "startup_failure":
+		return 3
+	default:
+		return 4
+	}
+}
+
+// repoNames returns the configured repos, or every active repo the account owns.
+func (p *poller) repoNames() ([]string, error) {
+	if len(p.repos) > 0 {
+		return p.repos, nil
+	}
+	return p.client.listRepos()
+}
+
+func (p *poller) pollAll() {
+	repos, err := p.repoNames()
+	if err != nil {
+		p.logger.Error("repo discovery failed, skipping this poll", "err", err)
+		return
 	}
 	settingsDue := time.Since(p.settingsAt) >= settingsInterval
 	if settingsDue {

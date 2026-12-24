@@ -90,6 +90,7 @@ func main() {
 	defer stop()
 
 	go poller.run(ctx, pollInterval)
+	go poller.runPushes(ctx)
 
 	go func() {
 		logger.Info("server listening", "port", port, "version", version)
