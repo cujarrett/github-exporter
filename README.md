@@ -17,6 +17,7 @@ Polls the GitHub API for pull request activity across every repo the account own
 |---|---|---|
 | `GET` | `/healthz` | Liveness probe |
 | `GET` | `/metrics` | Prometheus metrics |
+| `GET` | `/merges` | Dependency PR merges as JSON, for homelab-stats |
 
 ## Metrics
 
@@ -87,42 +88,12 @@ To rotate the cluster's copy, regenerate the PAT, then run this. It prompts for 
 ~/Developer/homelab/scripts/rotate-secret/rotate-secret.sh platform/github-exporter/github-exporter-token github-exporter/deployment/github-exporter
 ```
 
-## Blog stats
+## Merge counts
 
-The automerge post on blog.mattjarrett.dev shows a live count of Renovate PRs merged since 2026-09-06. [scripts/blog-stats.sh](scripts/blog-stats.sh) computes it with the same merge rules as the exporter, and [the blog-stats workflow](.github/workflows/blog-stats.yml) runs it hourly on GitHub-hosted runners. It writes `stats.json` to a public gist, which the post fetches in the browser through the GitHub API. One GraphQL search returns every PR with how it merged, so nothing is cached between runs, and a run that changes nothing writes nothing. Search returns at most 1,000 results, so the script searches one 30-day window at a time.
+`GET /merges` feeds the automerge post and the homelab section on [mattjarrett.dev](https://mattjarrett.dev), through [homelab-stats](https://github.com/cujarrett/homelab-stats). It lives here because this app already holds a GitHub token.
 
-`stats.json` also carries `days`, merges per America/Chicago day split into automatic and by hand, starting 30 days before go-live. Those earlier days include Dependabot PRs, since Dependabot opened most dependency PRs then. The homelab section on mattjarrett.dev charts them through [homelab-stats](https://github.com/cujarrett/homelab-stats).
+- `automatic` and `byHand`: Renovate PRs merged since automerge went live on 2026-09-06.
+- `days`: merges per Chicago day, starting 30 days before go-live. Those earlier days include Dependabot PRs.
+- `merges`: one row per PR over the same span. Each row holds when it merged, how many seconds it was open, and `1` when it merged on its own.
 
-`merges` has one row per PR over the same span: when it merged, how many seconds it was open, and `1` when it merged on its own. The automerge post plots every row.
-
-It runs outside the cluster, so nothing in the cluster faces readers. Reading PRs uses the workflow's own token, because every repo with Renovate PRs is public. Writing the gist needs a token of its own.
-
-### Setting it up
-
-1. Create the gist the post reads. The ID is the last part of the URL it prints.
-   ```bash
-   echo '{}' > stats.json
-   gh gist create --public stats.json -d "Renovate merge count for blog.mattjarrett.dev"
-   ```
-2. Create the token at **GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
-   - Name: `blog-stats-gist`
-   - Expiration: one year
-   - Repository access: **Public repositories**
-   - Account permissions: **Gists: Read and write**, nothing else
-3. Store both on this repo. The secret prompts for the token so it never lands in shell history.
-   ```bash
-   gh secret set BLOG_STATS_GIST_TOKEN -R cujarrett/github-exporter
-   gh variable set BLOG_STATS_GIST_ID -R cujarrett/github-exporter --body <gist-id>
-   ```
-   Both also show under **Settings → Secrets and variables → Actions**, the secret on the Secrets tab and the ID on the Variables tab.
-
-   To rotate the token later, regenerate `blog-stats-gist` and run only the `gh secret set` line.
-4. Run it once instead of waiting for the schedule, then check the gist has a `stats.json` with counts.
-   ```bash
-   gh workflow run blog-stats -R cujarrett/github-exporter
-   gh run watch -R cujarrett/github-exporter
-   ```
-
-### Rotating `BLOG_STATS_GIST_TOKEN`
-
-When it expires the workflow fails on the gist read and the post keeps showing the last count. Generate a new token with the same settings as step 2 and run `gh secret set BLOG_STATS_GIST_TOKEN -R cujarrett/github-exporter` again. Nothing else changes.
+The counts cover public repos only and refresh every 10 minutes. A failed refresh keeps the last good answer. Until the first count finishes, the endpoint returns 503.

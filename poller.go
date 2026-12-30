@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -325,6 +326,9 @@ type poller struct {
 
 	// Live base image digests, keyed image:tag. Cleared each settings poll.
 	liveDigests map[string][]string
+
+	// The last good answer for GET /merges. Nil until the first count finishes.
+	merges atomic.Pointer[mergeStats]
 }
 
 func newPoller(client *githubClient, repos []string, logger *slog.Logger) *poller {

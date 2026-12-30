@@ -83,6 +83,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthHandler)
 	mux.Handle("GET /metrics", promhttp.Handler())
+	mux.HandleFunc("GET /merges", poller.mergesHandler)
 
 	srv := &http.Server{Addr: ":" + port, Handler: mux}
 
@@ -91,6 +92,7 @@ func main() {
 
 	go poller.run(ctx, pollInterval)
 	go poller.runPushes(ctx)
+	go poller.runMerges(ctx)
 
 	go func() {
 		logger.Info("server listening", "port", port, "version", version)

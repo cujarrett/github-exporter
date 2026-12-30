@@ -38,6 +38,7 @@ Before telling the user to commit, always run `/security-review`. It reviews the
 |---|---|---|
 | GET | `/healthz` | Liveness probe |
 | GET | `/metrics` | Prometheus metrics |
+| GET | `/merges` | Dependency PR merges as JSON, for homelab-stats |
 
 ## Conventions
 - No frameworks. Stdlib `net/http` only, including for the outbound GitHub call. See [README.md](README.md) for why `go-github` was rejected: this repo's own Renovate would then have to track a dependency that exists only to save ~15 lines of hand-rolled JSON decoding.
